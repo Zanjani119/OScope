@@ -1,3 +1,4 @@
+
 #include "SystemInformationPage.h"
 
 #include <QVBoxLayout>
@@ -7,12 +8,26 @@
 #include <QScrollArea>
 #include <QStorageInfo>
 #include <QSysInfo>
-#include <QByteArray>
+#include <QFile>
+#include <QRegularExpression>
+#include <QThread>
 
+#include <set>
+#include <utility>
+
+#ifdef Q_OS_MACOS
 #include <sys/types.h>
 #include <sys/sysctl.h>
+#endif
 
-#include <cstdint>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <winreg.h>
+#endif
+
+#ifdef Q_OS_LINUX
+#include <unistd.h>
+#endif
 
 namespace
 {
@@ -54,6 +69,7 @@ namespace
         QLabel *valueLabel = new QLabel(
             value.isEmpty() ? "Not available" : value
         );
+
         valueLabel->setObjectName("infoValue");
         valueLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         valueLabel->setWordWrap(true);
@@ -61,6 +77,45 @@ namespace
         layout->addWidget(name, row, 0);
         layout->addWidget(valueLabel, row, 1);
     }
+
+#ifdef Q_OS_WIN
+    QString readWindowsRegistryValue(
+        const wchar_t *subKey,
+        const wchar_t *valueName)
+    {
+        HKEY key;
+
+        if (RegOpenKeyExW(
+                HKEY_LOCAL_MACHINE,
+                subKey,
+                0,
+                KEY_READ | KEY_WOW64_64KEY,
+                &key) != ERROR_SUCCESS)
+        {
+            return {};
+        }
+
+        wchar_t buffer[512] = {};
+        DWORD bufferSize = sizeof(buffer);
+        DWORD type = 0;
+
+        LONG result = RegQueryValueExW(
+            key,
+            valueName,
+            nullptr,
+            &type,
+            reinterpret_cast<LPBYTE>(buffer),
+            &bufferSize
+        );
+
+        RegCloseKey(key);
+
+        if (result != ERROR_SUCCESS || type != REG_SZ)
+            return {};
+
+        return QString::fromWCharArray(buffer);
+    }
+#endif
 }
 
 SystemInformationPage::SystemInformationPage(QWidget *parent)
@@ -88,26 +143,11 @@ SystemInformationPage::SystemInformationPage(QWidget *parent)
     QGridLayout *hardwareLayout = nullptr;
     QFrame *hardwareCard = createInfoCard("Hardware", &hardwareLayout);
 
-    addInfoRow(hardwareLayout, 0, "Model", getSystemValue("hw.model"));
-
-    QString processor = getSystemValue("machdep.cpu.brand_string");
-    if (processor.isEmpty())
-        processor = "Apple Silicon";
-
-    addInfoRow(hardwareLayout, 1, "Processor", processor);
-    addInfoRow(hardwareLayout, 2, "Physical CPU cores", getSystemNumber("hw.physicalcpu"));
-
-    QString logicalCores = getSystemNumber("hw.logicalcpu");
-    if (logicalCores.isEmpty())
-        logicalCores = getSystemNumber("hw.ncpu");
-
-    addInfoRow(hardwareLayout, 3, "Logical CPU cores", logicalCores);
-    addInfoRow(
-        hardwareLayout,
-        4,
-        "Installed memory",
-        formatBytes(getSystemNumber("hw.memsize").toULongLong())
-    );
+    addInfoRow(hardwareLayout, 0, "Model", getHardwareModel());
+    addInfoRow(hardwareLayout, 1, "Processor", getProcessorName());
+    addInfoRow(hardwareLayout, 2, "Physical CPU cores", getPhysicalCoreCount());
+    addInfoRow(hardwareLayout, 3, "Logical CPU cores", getLogicalCoreCount());
+    addInfoRow(hardwareLayout, 4, "Installed memory", getInstalledMemory());
 
     // Operating System
     QGridLayout *osLayout = nullptr;
@@ -138,8 +178,9 @@ SystemInformationPage::SystemInformationPage(QWidget *parent)
         availableStorage = formatBytes(storage.bytesAvailable());
 
         qint64 used = storage.bytesTotal() - storage.bytesAvailable();
+
         if (used >= 0)
-            usedStorage = formatBytes(used);
+            usedStorage = formatBytes(static_cast<quint64>(used));
 
         filesystem = QString::fromUtf8(storage.fileSystemType());
     }
@@ -161,35 +202,163 @@ SystemInformationPage::SystemInformationPage(QWidget *parent)
     mainLayout->addWidget(scrollArea, 1);
 }
 
-QString SystemInformationPage::getSystemValue(const char *key) const
+QString SystemInformationPage::getHardwareModel() const
 {
-    size_t size = 0;
+#ifdef Q_OS_MACOS
+    char buffer[256] = {};
+    size_t size = sizeof(buffer);
 
-    if (sysctlbyname(key, nullptr, &size, nullptr, 0) != 0)
-        return {};
+    if (sysctlbyname("hw.model", buffer, &size, nullptr, 0) == 0)
+        return QString::fromUtf8(buffer);
 
-    QByteArray buffer(static_cast<int>(size), '\0');
+#elif defined(Q_OS_WIN)
+    return readWindowsRegistryValue(
+        L"HARDWARE\\DESCRIPTION\\System\\BIOS",
+        L"SystemProductName"
+    );
 
-    if (sysctlbyname(key, buffer.data(), &size, nullptr, 0) != 0)
-        return {};
+#elif defined(Q_OS_LINUX)
+    QFile file("/sys/class/dmi/id/product_name");
 
-    buffer.resize(static_cast<int>(size));
+    if (file.open(QIODevice::ReadOnly))
+        return QString::fromUtf8(file.readAll()).trimmed();
+#endif
 
-    while (!buffer.isEmpty() && buffer.back() == '\0')
-        buffer.chop(1);
-
-    return QString::fromUtf8(buffer);
+    return {};
 }
 
-QString SystemInformationPage::getSystemNumber(const char *key) const
+QString SystemInformationPage::getProcessorName() const
 {
-    uint64_t value = 0;
-    size_t size = sizeof(value);
+#ifdef Q_OS_MACOS
+    char buffer[512] = {};
+    size_t size = sizeof(buffer);
 
-    if (sysctlbyname(key, &value, &size, nullptr, 0) != 0)
-        return {};
+    if (sysctlbyname(
+            "machdep.cpu.brand_string",
+            buffer,
+            &size,
+            nullptr,
+            0) == 0)
+    {
+        return QString::fromUtf8(buffer);
+    }
 
-    return QString::number(static_cast<qulonglong>(value));
+    return "Apple Silicon";
+
+#elif defined(Q_OS_WIN)
+    return readWindowsRegistryValue(
+        L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+        L"ProcessorNameString"
+    );
+
+#elif defined(Q_OS_LINUX)
+    QFile file("/proc/cpuinfo");
+
+    if (file.open(QIODevice::ReadOnly))
+    {
+        while (!file.atEnd())
+        {
+            QString line = QString::fromUtf8(file.readLine());
+
+            if (line.startsWith("model name"))
+                return line.section(':', 1).trimmed();
+        }
+    }
+#endif
+
+    return {};
+}
+
+QString SystemInformationPage::getPhysicalCoreCount() const
+{
+#ifdef Q_OS_MACOS
+    int cores = 0;
+    size_t size = sizeof(cores);
+
+    if (sysctlbyname("hw.physicalcpu", &cores, &size, nullptr, 0) == 0)
+        return QString::number(cores);
+
+#elif defined(Q_OS_WIN)
+    return "Not available";
+
+#elif defined(Q_OS_LINUX)
+    QFile file("/proc/cpuinfo");
+
+    if (file.open(QIODevice::ReadOnly))
+    {
+        std::set<std::pair<QString, QString>> cores;
+
+        QString physicalId;
+        QString coreId;
+
+        while (!file.atEnd())
+        {
+            QString line = QString::fromUtf8(file.readLine()).trimmed();
+
+            if (line.startsWith("physical id"))
+                physicalId = line.section(':', 1).trimmed();
+
+            else if (line.startsWith("core id"))
+                coreId = line.section(':', 1).trimmed();
+
+            else if (line.isEmpty())
+            {
+                if (!physicalId.isEmpty() && !coreId.isEmpty())
+                    cores.insert({physicalId, coreId});
+
+                physicalId.clear();
+                coreId.clear();
+            }
+        }
+
+        if (!physicalId.isEmpty() && !coreId.isEmpty())
+            cores.insert({physicalId, coreId});
+
+        if (!cores.empty())
+            return QString::number(cores.size());
+    }
+#endif
+
+    return {};
+}
+
+QString SystemInformationPage::getLogicalCoreCount() const
+{
+    int cores = QThread::idealThreadCount();
+
+    return cores > 0 ? QString::number(cores) : QString();
+}
+
+QString SystemInformationPage::getInstalledMemory() const
+{
+#ifdef Q_OS_MACOS
+    std::uint64_t memory = 0;
+    size_t size = sizeof(memory);
+
+    if (sysctlbyname("hw.memsize", &memory, &size, nullptr, 0) == 0)
+        return formatBytes(memory);
+
+#elif defined(Q_OS_WIN)
+    MEMORYSTATUSEX memoryStatus = {};
+    memoryStatus.dwLength = sizeof(memoryStatus);
+
+    if (GlobalMemoryStatusEx(&memoryStatus))
+        return formatBytes(memoryStatus.ullTotalPhys);
+
+#elif defined(Q_OS_LINUX)
+    long pages = sysconf(_SC_PHYS_PAGES);
+    long pageSize = sysconf(_SC_PAGE_SIZE);
+
+    if (pages > 0 && pageSize > 0)
+    {
+        return formatBytes(
+            static_cast<quint64>(pages) *
+            static_cast<quint64>(pageSize)
+        );
+    }
+#endif
+
+    return {};
 }
 
 QString SystemInformationPage::formatBytes(quint64 bytes) const
@@ -197,6 +366,8 @@ QString SystemInformationPage::formatBytes(quint64 bytes) const
     if (bytes == 0)
         return "Not available";
 
-    double gb = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
+    double gb = static_cast<double>(bytes) /
+                (1024.0 * 1024.0 * 1024.0);
+
     return QString::number(gb, 'f', 2) + " GB";
 }

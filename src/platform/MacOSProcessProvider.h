@@ -2,16 +2,16 @@
 #ifndef MACOSPROCESSPROVIDER_H
 #define MACOSPROCESSPROVIDER_H
 
+#include "ProcessProvider.h"
+
 #include <vector>
 #include <unordered_map>
 #include <chrono>
 
-#include "../monitoring/processes/ProcessInfo.h"
-
-class MacOSProcessProvider
+class MacOSProcessProvider : public ProcessProvider
 {
 public:
-    std::vector<ProcessInfo> getProcesses();
+    std::vector<ProcessInfo> getProcesses() override;
 
 private:
     std::unordered_map<int, unsigned long long> previousCpuTimes;

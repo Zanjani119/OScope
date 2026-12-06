@@ -13,8 +13,11 @@ public:
     explicit SystemInformationPage(QWidget *parent = nullptr);
 
 private:
-    QString getSystemValue(const char *key) const;
-    QString getSystemNumber(const char *key) const;
+    QString getHardwareModel() const;
+    QString getProcessorName() const;
+    QString getPhysicalCoreCount() const;
+    QString getLogicalCoreCount() const;
+    QString getInstalledMemory() const;
     QString formatBytes(quint64 bytes) const;
 };
 

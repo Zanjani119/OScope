@@ -25,6 +25,7 @@
 #include "../monitoring/SystemMonitor.h"
 #include "../ui/PerformancePage.h"
 #include "../platform/MacOSSystemInfoProvider.h"
+#include "../platform/MacOSProcessProvider.h"
 #include "../ui/SchedulerPage.h"
 #include "../ui/memory/PageReplacementWidget.h"
 #include "../ui/SystemInformationPage.h"
@@ -136,6 +137,7 @@ MainWindow::MainWindow(QWidget *parent)
       settingsPage(nullptr),
       headerTitle(nullptr),
       themeButton(nullptr),
+      processMonitor(std::make_unique<MacOSProcessProvider>()),
       navigationGroup(nullptr)
 {
     setWindowTitle("OScope");
