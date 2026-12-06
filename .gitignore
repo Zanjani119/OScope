@@ -1,0 +1,41 @@
+# Build files
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# macOS
+.DS_Store
+.AppleDouble
+._*
+
+# IDE files
+.vscode/
+.idea/
+*.xcodeproj/
+*.xcworkspace/
+
+# Application binaries
+*.app/
+*.dSYM/
+*.o
+*.a
+*.dylib
+*.so
+*.dll
+*.exe
+
+# Logs
+*.log
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.json
